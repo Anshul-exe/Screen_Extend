@@ -1,12 +1,15 @@
 #!/bin/sh
 # ============================================================
 # screen-extend (Deskflow server)  -- added 2026-09-04
-# Shares this machine's keyboard/mouse with laptop "ARCH" (right side).
+# Shares this machine's keyboard/mouse with laptop "{{LAPTOP_HOST}}" ({{LAPTOP_SIDE}} side).
 # REVERT: rm ~/.xprofile
+#
+# GENERATED from config/main/xprofile.tmpl by render.sh.
+# Edit config.env or that template -- edits here are overwritten.
 # ============================================================
 
 # Backgrounded and guarded: if deskflow is missing or fails, the i3
 # session still starts normally. This must never block login.
 if command -v deskflow-core >/dev/null 2>&1; then
-    ( sleep 5; exec deskflow-core server ) >"$HOME/.cache/deskflow-server.log" 2>&1 &
+    ( sleep 5; exec deskflow-core server ) >"$HOME/{{SERVER_LOG_REL}}" 2>&1 &
 fi

@@ -4,12 +4,19 @@
 # Whitespace separated, no spaces in any path. '#' starts a comment.
 #
 # flags:
+#   tmpl      repo path is a TEMPLATE: ../render.sh expands {{VAR}} from
+#             ../config.env into build/<path minus .tmpl>, and that rendered
+#             file is what gets installed and compared. Never edit the live
+#             copy or build/ -- edit config.env or the .tmpl.
 #   link      symlink the target at the repo file instead of copying, so the
 #             live command and the tracked copy can never drift apart
 #   exec      chmod +x after installing
 #   sudo      target is root-owned; needs sudo on that machine
 #   dotfiles  ALSO tracked in the dotfiles repo and stow-symlinked there.
 #             Do not blind-copy: edit it in dotfiles, or stow will fight you.
+#
+# Why screenextend is 'link' and not 'tmpl': it reads config.env at run time
+# instead of being rendered, so the command still works when build/ is absent.
 #
 # NOT listed here, deliberately -- see README section 21:
 #   ~/.config/Deskflow/tls/deskflow.pem        private key
@@ -18,15 +25,15 @@
 #   ~/.ssh/authorized_keys                     identity
 #
 # machine  repo path                                               install path                                           flags
-main       config/main/xprofile                                    ~/.xprofile                                            -
-main       config/main/Deskflow/Deskflow.conf                      ~/.config/Deskflow/Deskflow.conf                       -
-main       config/main/Deskflow/deskflow-server.conf               ~/.config/Deskflow/deskflow-server.conf                -
+main       config/main/xprofile.tmpl                               ~/.xprofile                                            tmpl
+main       config/main/Deskflow/Deskflow.conf.tmpl                 ~/.config/Deskflow/Deskflow.conf                       tmpl
+main       config/main/Deskflow/deskflow-server.conf.tmpl          ~/.config/Deskflow/deskflow-server.conf                tmpl
 main       config/main/local-bin/screenextend                      ~/.local/bin/screenextend                              link
 main       config/main/local-bin/clipimg                           ~/.local/bin/clipimg                                   exec
 main       config/main/scripts/ssCustomName.sh                     ~/.scripts/ssCustomName.sh                             exec,dotfiles
-laptop     config/laptop/xprofile                                  ~/.xprofile                                            -
-laptop     config/laptop/Deskflow/Deskflow.conf                    ~/.config/Deskflow/Deskflow.conf                       -
+laptop     config/laptop/xprofile.tmpl                             ~/.xprofile                                            tmpl
+laptop     config/laptop/Deskflow/Deskflow.conf.tmpl               ~/.config/Deskflow/Deskflow.conf                       tmpl
 laptop     config/laptop/local-bin/clipimg                         ~/.local/bin/clipimg                                   exec
-laptop     config/laptop/local-bin/mount-main                      ~/.local/bin/mount-main                                exec
+laptop     config/laptop/local-bin/mount-main.tmpl                 ~/.local/bin/mount-main                                tmpl,exec
 laptop     config/laptop/flameshot/flameshot.ini                   ~/.config/flameshot/flameshot.ini                      -
 laptop     config/laptop/NetworkManager/99-wifi-powersave-off.conf /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf  sudo

@@ -1,0 +1,12 @@
+# GENERATED from config/laptop/Deskflow/Deskflow.conf.tmpl by render.sh.
+# Edit config.env (MAIN_IP) or that template -- edits here are overwritten.
+# This is the file that breaks the cursor when main's IP drifts.
+[client]
+remoteHost={{MAIN_IP}}
+
+[core]
+computerName={{LAPTOP_HOST}}
+screenName={{LAPTOP_HOST}}
+
+[security]
+tlsEnabled={{TLS_ENABLED}}

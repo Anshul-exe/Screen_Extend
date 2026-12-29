@@ -1,0 +1,43 @@
+# Deskflow server config - screen-extend setup
+# {{MAIN_HOST}} (main, this machine) with {{LAPTOP_HOST}} (laptop) to its {{LAPTOP_SIDE}}.
+# Screen names MUST match each machine's hostname.
+#
+# GENERATED from config/main/Deskflow/deskflow-server.conf.tmpl by render.sh.
+# Edit config.env or that template -- edits here are overwritten.
+
+
+section: links
+	{{MAIN_HOST}}:
+		{{LAPTOP_SIDE}} = {{LAPTOP_HOST}}
+	{{LAPTOP_HOST}}:
+		{{MAIN_SIDE}} = {{MAIN_HOST}}
+end
+
+section: options
+	# Require the cursor to rest at the edge briefly before crossing.
+	# Stops accidental screen switches mid-typing.
+	switchDelay = {{SWITCH_DELAY}}
+
+	clipboardSharing = {{CLIPBOARD_SHARING}}
+	# {{CLIPBOARD_SIZE_MB}} MB: a 1920x1080 32-bit BMP is ~8 MB, well over the old 1 MB
+	# limit, which silently dropped every screenshot.
+	clipboardSharingSize = {{CLIPBOARD_SIZE_KB}}
+
+	relativeMouseMoves = {{RELATIVE_MOUSE_MOVES}}
+
+	# Raised from 5000 on 2026-10-22. At 5000 the client declares the server
+	# dead after 3x5s, and with one DIMM out this machine stalls longer than
+	# that under swap. Put back to 5000 once the RAM is in.
+	heartbeat = {{HEARTBEAT}}
+
+	# Keyboard-only screen switching. control+alt is unused across all 98
+	# i3 bindings on both machines, so nothing is shadowed.
+	keystroke({{SWITCH_TOWARD_MAIN}}) = switchInDirection({{MAIN_SIDE}})
+	keystroke({{SWITCH_TOWARD_LAPTOP}}) = switchInDirection({{LAPTOP_SIDE}})
+
+	# Pin the cursor to the current screen when heads-down.
+	# NOT on control+alt+shift+l: that is one stray Shift away from the
+	# switch-toward-laptop binding above, and a mis-hit locks you out silently
+	# with no on-screen feedback. That cost 3.5 hours on 2026-10-21. 'p' for pin.
+	keystroke({{LOCK_CURSOR_TOGGLE}}) = lockCursorToScreen(toggle)
+end

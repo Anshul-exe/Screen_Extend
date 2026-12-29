@@ -1,0 +1,16 @@
+# GENERATED from config/main/Deskflow/Deskflow.conf.tmpl by render.sh.
+# Edit config.env or that template -- edits here are overwritten.
+[core]
+computerName={{MAIN_HOST}}
+
+[log]
+level={{LOG_LEVEL}}
+
+# Deskflow 1.27 moved screen declarations out of deskflow-server.conf and into
+# this file as one [computer_<name>] group each. The links section of
+# deskflow-server.conf can only reference names declared here.
+[computer_{{MAIN_HOST}}]
+name={{MAIN_HOST}}
+
+[computer_{{LAPTOP_HOST}}]
+name={{LAPTOP_HOST}}

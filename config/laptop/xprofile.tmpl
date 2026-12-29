@@ -1,8 +1,11 @@
 #!/bin/sh
 # ============================================================
 # screen-extend (Deskflow client)  -- added 2026-09-04
-# This machine acts as a secondary display for "Lenuks".
+# This machine acts as a secondary display for "{{MAIN_HOST}}".
 # REVERT: rm ~/.xprofile
+#
+# GENERATED from config/laptop/xprofile.tmpl by render.sh.
+# Edit config.env or that template -- edits here are overwritten.
 # ============================================================
 
 # Never blank or lock: this panel is being used as a monitor.
@@ -13,5 +16,5 @@ xset s off -dpms
 
 # Deskflow client. Retries on its own if the server is not up yet.
 if command -v deskflow-core >/dev/null 2>&1; then
-    ( sleep 5; exec deskflow-core client ) >"$HOME/deskflow-client.log" 2>&1 &
+    ( sleep 5; exec deskflow-core client ) >"$HOME/{{CLIENT_LOG_REL}}" 2>&1 &
 fi
