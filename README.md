@@ -3,6 +3,11 @@
 Built 2026-09-04. Every measurement, log line and behaviour claimed in this
 document was verified on the actual machines, not assumed.
 
+> **Start here if something is broken:** `screenextend doctor`.
+> **Start here if you need to change an address, hostname or tuning value:**
+> [`config.env`](config.env) is the only file you edit — then
+> `./install.sh --apply`. See [§23](#23-2026-12-29--one-source-of-truth-configenv).
+
 ---
 
 ## 1. The goal, and what was actually built
@@ -538,12 +543,16 @@ Result: 30-second hang → **0 seconds**, valid 1920×1080 PNG.
 ## 11. Control script — `~/.local/bin/screenextend`
 
 ```
-screenextend start | stop | status | unstick | log
+screenextend start | stop | status | doctor | unstick | log | config
 ```
 
 > The full script is tracked at **`config/main/local-bin/screenextend`**, and
 > `~/.local/bin/screenextend` is a **symlink** to it — so the command you run and
 > the copy in this repo can never drift apart. See §21.
+>
+> It holds no addresses: it resolves its own symlink to find the repo and
+> sources **`config.env`** at run time (§23). `doctor` checks that file against
+> both machines and `config` prints the resolved values.
 
 The one interesting piece is that it **rediscovers the laptop's randomised
 `XAUTHORITY` on every invocation**, by reading it out of the running i3
@@ -738,6 +747,20 @@ install path recorded in **`config/MANIFEST`** — except the four files listed 
 deliberately untracked in §21. `./sync.sh` proves the tracked copies still match
 what is running.
 
+Most are no longer tracked literally. Any MANIFEST entry flagged `tmpl` is a
+`.tmpl` whose `{{VAR}}` placeholders are filled from **`config.env`** by
+`./render.sh` into `build/` (§23) — so the repo files that own this setup are:
+
+| Path | What it is |
+| --- | --- |
+| `config.env` | **The single source of truth.** Every address, hostname, username, path and tuning value. The only file you edit. |
+| `config/**/*.tmpl` | Config files with `{{VAR}}` placeholders |
+| `config/MANIFEST` | Where each file installs to, and its flags (`tmpl`, `link`, `exec`, `sudo`, `dotfiles`) |
+| `render.sh` | `config.env` + templates → `build/` |
+| `install.sh` | `build/` → both machines |
+| `sync.sh` | both machines → compared against `build/` |
+| `build/` | Generated, gitignored. The exact bytes that get installed. |
+
 Revert that one file alone:
 
 ```bash
@@ -774,7 +797,7 @@ Revert everything: `./REVERT.sh` (dry run), then `./REVERT.sh --apply`.
 This section used to carry a hand-edit playbook: three files held an address,
 two on the laptop and one on main, and each drift meant a `sed` one-liner and
 remembering which file broke which thing. That is gone. **Every address now
-lives in `config.env` only.**
+lives in `config.env` only.** See section 23.
 
 ```sh
 screenextend doctor          # is anything stale? exits 1 if so
@@ -1214,3 +1237,134 @@ alive after a second — otherwise print `FAILED` with the log tail and exit 1.
 `XAUTHORITY=/tmp/nonexistent-stale screenextend start` → server started; the
 laptop's already-running client reconnected within seconds; `screenextend status`
 → `link: CONNECTED`.
+
+---
+
+## 23. 2026-12-29 — one source of truth (`config.env`)
+
+**Why.** Four of the outages in this document were the same outage: an address
+changed, and the tree held it in several places. Section 18's drift playbook
+asked you to remember which of three files broke the cursor, which broke sshfs,
+and which only mattered on teardown. Before this change, `grep` found **38**
+hardcoded hostnames, usernames, addresses, interface names and ports across
+`config/`, `install.sh`, `sync.sh` and `REVERT.sh`. Worse, `install.sh` and
+`sync.sh` learned the laptop's address by *scraping it back out* of
+`screenextend` with `sed` — so the control script was a de-facto config file
+that nothing validated.
+
+**What it is now.**
+
+```
+config.env            <- you edit this, and only this
+  |
+  +-- render.sh       expands config/**/*.tmpl  -->  build/   (gitignored)
+  |      |
+  |      +-- install.sh --apply   build/  -->  both machines
+  |      +-- sync.sh              both machines  -->  compared against build/
+  |
+  +-- screenextend    sources config.env at run time (NOT rendered)
+  +-- REVERT.sh       sources config.env
+```
+
+Two mechanisms, for one reason. Files that are **copied** to a machine cannot
+read a repo that isn't there, so they are templates rendered into `build/`.
+`screenextend` is the command you run when things are already broken, so it
+reads `config.env` directly and keeps working even if `build/` was never
+generated — it finds the repo through its own symlink with `readlink -f "$0"`.
+That is why its MANIFEST flag stayed `link` and did not become `tmpl`.
+
+**What is in it.** Not just the two addresses: hostnames, usernames, the
+laptop's wifi interface, the Tailscale addresses, the screen side, the port,
+and every Deskflow value that was tuned for a reason (`heartbeat`,
+`switchDelay`, `clipboardSharingSize`, the three keybindings). The comment
+explaining *why* each was tuned now sits next to the value instead of in a
+config file three directories down.
+
+### Guard rails
+
+Each one exists because the old setup had no answer for it.
+
+| Guard | What it stops |
+| --- | --- |
+| `render.sh` fails on an unknown `{{VAR}}` | A typo'd variable silently rendering as an empty string into a live config |
+| `install.sh` refuses if `MAIN_HOST` ≠ `/etc/hostname` | Deskflow screen names must equal hostnames; a mismatch means the link never comes up and never says why |
+| `sync.sh` never pulls a generated file back | A rendered file cannot be un-rendered. It shows a diff and points at `config.env` instead |
+| `screenextend doctor` | Tells you *which* value is stale, instead of leaving you to guess |
+| `--tailscale` on `doctor` and `sync.sh` | The LAN address having drifted is exactly when you cannot ssh in to fix the LAN address |
+
+### `screenextend doctor`
+
+Run this first when the link breaks. It checks `config.env` against both
+machines — hostname, main's live IP, ssh reachability, the laptop's hostname,
+the `remoteHost=` the laptop actually points at, the laptop's live IP, and
+whether any installed file has drifted from what `config.env` says. Exits 1 if
+anything is wrong.
+
+```
+$ screenextend doctor
+  ok    MAIN_HOST=Lenuks matches this machine's hostname
+  ok    MAIN_IP=192.168.0.106 is live on this machine
+  ok    ssh mirr@192.168.0.108 reachable
+  ok    LAPTOP_HOST=ARCH matches the laptop's hostname
+  ok    laptop points at remoteHost=192.168.0.106
+  ok    LAPTOP_IP=192.168.0.108 matches the laptop's wlp0s20f3
+  ok    deskflow-core present (deskflow 1.27.0-2)
+  doctor: config.env agrees with both machines.
+```
+
+When an address has drifted it names the fix, and if the laptop is unreachable
+it distinguishes "answers ping, so this is ssh" from "no ping either — retry
+over the tailnet".
+
+### Fixed along the way: `link:` could never say CONNECTED
+
+`status` grepped the client log for `connected to server`, `connecting to`,
+`server is dead` or `failed to connect`. **Deskflow 1.27's client prints none of
+those four.** Its entire vocabulary on a good connect is `connected to secure
+socket` and `remote layouts:`, so `link:` had been stuck on
+`unknown (no client log yet)` ever since the 1.27 upgrade in section 19 —
+including in the two sessions above, where it was read as inconclusive rather
+than as a bug in the check.
+
+It now asks the kernel instead of a log: an ESTABLISHED session on
+`DESKFLOW_PORT` with the laptop as peer. That needs no ssh and no log, and a
+stale log cannot fake it.
+
+```
+link:            CONNECTED (192.168.0.106:24800 <-> 192.168.0.108)
+```
+
+### Changing anything now
+
+```sh
+$EDITOR config.env
+./render.sh            # optional: eyeball build/ before it goes out
+./install.sh --apply
+screenextend stop && screenextend start && screenextend status
+```
+
+### Verified 2026-12-29
+
+- Rendered output is byte-identical to the previously live files on both
+  machines, ignoring comments — the only substantive change being a `mkdir -p`
+  added to `mount-main` so it cannot fail on a missing mountpoint.
+- `SWITCH_DELAY` 250 → 400 → 250 round-tripped from `config.env` to
+  `~/.config/Deskflow/deskflow-server.conf` and back.
+- A deliberately stale `MAIN_IP`/`LAPTOP_IP` was caught by `doctor` with exit 1.
+- `MAIN_HOST=WrongBox` made `install.sh --apply` refuse before rendering or
+  copying anything, exit 1.
+- An unknown `{{VAR}}` made `render.sh` exit 1 with the file and line.
+- `doctor --tailscale` and `sync.sh --tailscale` both reached the laptop over
+  the tailnet, reusing the LAN host key via `HostKeyAlias`.
+- `grep` for the old hardcoded values across `config/` and the three scripts:
+  none left.
+- `start`, `stop`, `status`, `unstick`, `config` and `log` all exercised;
+  `link: CONNECTED`, no errors in the server log.
+
+### Still not variables, on purpose
+
+`clipimg` is byte-identical on both machines but tracked twice, because the
+MANIFEST is keyed by machine. `flameshot.ini` is rewritten by flameshot itself,
+so tracking it as authoritative means `install.sh --apply` will periodically
+stamp on the app's own additions. Neither is an address, so neither caused an
+outage — but both are the next things to tidy.
