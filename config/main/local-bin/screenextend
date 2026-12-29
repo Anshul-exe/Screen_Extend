@@ -1,13 +1,40 @@
 #!/bin/sh
-# screenextend - control the Deskflow screen-extend link to laptop "ARCH"
+# screenextend - control the Deskflow screen-extend link between the two machines
 # Added 2026-09-04.  REVERT: rm ~/.local/bin/screenextend
-LAPTOP="mirr@192.168.0.117"
-LOG="$HOME/.cache/deskflow-server.log"
+#
+# Every machine-specific value comes from config.env in the repo this script is
+# symlinked out of -- there are no addresses or hostnames hardcoded below.
+# Unlike the config files, this script is NOT rendered: it reads config.env at
+# run time, so it keeps working even if build/ was never generated.
+
+# ---- locate and load config.env -------------------------------------------
+# $0 is normally ~/.local/bin/screenextend -> <repo>/config/main/local-bin/screenextend
+SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
+REPO=$(dirname "$(dirname "$(dirname "$(dirname "$SELF")")")")
+CONF=${SCREENEXTEND_CONFIG:-$REPO/config.env}
+if [ ! -r "$CONF" ]; then
+    echo "screenextend: cannot read config.env at $CONF" >&2
+    echo "  This script must stay symlinked into the screenExtend repo," >&2
+    echo "  or set SCREENEXTEND_CONFIG=/path/to/config.env" >&2
+    exit 1
+fi
+. "$CONF"
+
+: "${LAPTOP_USER:?config.env: LAPTOP_USER is not set}"
+: "${LAPTOP_IP:?config.env: LAPTOP_IP is not set}"
+: "${MAIN_HOST:?config.env: MAIN_HOST is not set}"
+: "${LAPTOP_HOST:?config.env: LAPTOP_HOST is not set}"
+
+LAPTOP="$LAPTOP_USER@$LAPTOP_IP"
+LOG="$HOME/$SERVER_LOG_REL"
+CLIENT_LOG="$CLIENT_LOG_REL"
+
+SSH="ssh -o BatchMode=yes -o ConnectTimeout=5"
 
 # The laptop's XAUTHORITY path is randomised at each login, so discover it.
 remote_x_env() {
-    ssh -o BatchMode=yes -o ConnectTimeout=5 "$LAPTOP" \
-      'p=$(pgrep -u mirr -f "i3-with-shmlog|^i3$" | head -1); \
+    $SSH "$LAPTOP" \
+      'p=$(pgrep -u '"$LAPTOP_USER"' -f "i3-with-shmlog|^i3$" | head -1); \
        xa=$(tr "\0" "\n" < /proc/$p/environ 2>/dev/null | grep ^XAUTHORITY | cut -d= -f2); \
        echo "DISPLAY=:0 XAUTHORITY=$xa"'
 }
@@ -21,7 +48,7 @@ local_x_env() {
     tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -E '^(DISPLAY|XAUTHORITY)='
 }
 
-case "$1" in
+case "${1:-}" in
   start)
     if pgrep -x deskflow-core >/dev/null 2>&1; then
       echo "server: already running"
@@ -33,26 +60,27 @@ case "$1" in
       else echo "server: FAILED to start -- see $LOG"; tail -3 "$LOG"; exit 1; fi
     fi
     env_str=$(remote_x_env)
-    ssh -o BatchMode=yes "$LAPTOP" \
+    $SSH "$LAPTOP" \
       "pgrep -x deskflow-core >/dev/null 2>&1 && echo 'client: already running' || \
-       { export $env_str; setsid nohup deskflow-core client >~/deskflow-client.log 2>&1 </dev/null & sleep 1; echo 'client: started'; }"
+       { export $env_str; setsid nohup deskflow-core client >~/$CLIENT_LOG 2>&1 </dev/null & sleep 1; echo 'client: started'; }"
     ;;
   stop)
     pkill -x deskflow-core 2>/dev/null && echo "server: stopped" || echo "server: not running"
-    ssh -o BatchMode=yes "$LAPTOP" 'pkill -x deskflow-core 2>/dev/null && echo "client: stopped" || echo "client: not running"'
+    $SSH "$LAPTOP" 'pkill -x deskflow-core 2>/dev/null && echo "client: stopped" || echo "client: not running"'
     ;;
   status)
-    echo "server (Lenuks): $(pgrep -x deskflow-core >/dev/null 2>&1 && echo RUNNING || echo stopped)"
-    ssh -o BatchMode=yes -o ConnectTimeout=5 "$LAPTOP" \
-      'echo "client (ARCH):   $(pgrep -x deskflow-core >/dev/null 2>&1 && echo RUNNING || echo stopped)"' \
-      2>/dev/null || echo "client (ARCH):   unreachable"
+    printf 'server (%s): %s\n' "$MAIN_HOST" \
+      "$(pgrep -x deskflow-core >/dev/null 2>&1 && echo RUNNING || echo stopped)"
+    $SSH "$LAPTOP" \
+      'echo "client ('"$LAPTOP_HOST"'):   $(pgrep -x deskflow-core >/dev/null 2>&1 && echo RUNNING || echo stopped)"' \
+      2>/dev/null || echo "client ($LAPTOP_HOST):   unreachable at $LAPTOP"
     # Both processes can be RUNNING while the link is dead: if the server stalls
     # past the heartbeat the client drops, reconnects, and the server may never
     # accept the new connection -- TCP shows ESTABLISHED but no session exists.
     # So ask the client what its last connection event actually was.
-    last=$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$LAPTOP" \
+    last=$($SSH "$LAPTOP" \
       'grep -hoE "connected to server|connecting to|server is dead|failed to connect" \
-         ~/deskflow-client.log 2>/dev/null | tail -1' 2>/dev/null)
+         ~/'"$CLIENT_LOG"' 2>/dev/null | tail -1' 2>/dev/null)
     case "$last" in
       "connected to server") echo "link:            CONNECTED" ;;
       "")                    echo "link:            unknown (no client log yet)" ;;
@@ -73,10 +101,10 @@ case "$1" in
     # So walk every keycode in the modifier map (`xmodmap -pm`, incl. Lock).
     REL='for h in $(xmodmap -pm | grep -oE "0x[0-9a-f]+"); do xdotool keyup $(printf %d $h) 2>/dev/null; done'
     eval "$REL"
-    echo "main (Lenuks): modifiers released"
+    echo "main ($MAIN_HOST): modifiers released"
     env_str=$(remote_x_env)
-    ssh -o BatchMode=yes "$LAPTOP" "export $env_str; $REL; \
-      echo 'laptop (ARCH):  modifiers released'"
+    $SSH "$LAPTOP" "export $env_str; $REL; \
+      echo 'laptop ($LAPTOP_HOST):  modifiers released'"
     ;;
   log) tail -f "$LOG" ;;
   *) echo "usage: screenextend {start|stop|status|unstick|log}" ; exit 1 ;;
