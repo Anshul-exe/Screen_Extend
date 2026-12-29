@@ -29,7 +29,16 @@ LAPTOP="$LAPTOP_USER@$LAPTOP_IP"
 LOG="$HOME/$SERVER_LOG_REL"
 CLIENT_LOG="$CLIENT_LOG_REL"
 
+# --tailscale: reach the laptop over the tailnet instead of the LAN. For when
+# the LAN addresses have drifted and ssh to LAPTOP_IP no longer lands. The
+# Deskflow link itself still uses the LAN address from the rendered config.
+for a in "$@"; do
+    [ "$a" = "--tailscale" ] && LAPTOP="$LAPTOP_USER@$LAPTOP_TS_IP"
+done
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5"
+# The laptop's host key is pinned per address; over the tailnet, reuse the LAN
+# entry rather than prompting or failing.
+case "$LAPTOP" in *"$LAPTOP_TS_IP") SSH="$SSH -o HostKeyAlias=$LAPTOP_IP" ;; esac
 
 # The laptop's XAUTHORITY path is randomised at each login, so discover it.
 remote_x_env() {
@@ -100,6 +109,85 @@ case "${1:-}" in
     echo "--- last link events ---"
     grep -E "accepted client connection|connected|disconnected|switch from" "$LOG" 2>/dev/null | tail -5
     ;;
+  doctor)
+    # Check config.env against reality. This is the first thing to run when
+    # the link breaks: three of the four outages so far were a stale address.
+    rc=0
+    echo "config.env: $CONF"
+    echo
+
+    h=$(cat /etc/hostname 2>/dev/null)
+    if [ "$h" = "$MAIN_HOST" ]; then
+      echo "  ok    MAIN_HOST=$MAIN_HOST matches this machine's hostname"
+    else
+      echo "  FAIL  MAIN_HOST=$MAIN_HOST but hostname is '$h'"
+      echo "        Deskflow screen names ARE hostnames; the link cannot come up."
+      rc=1
+    fi
+
+    if ip -4 addr show 2>/dev/null | grep -qw "inet $MAIN_IP"; then
+      echo "  ok    MAIN_IP=$MAIN_IP is live on this machine"
+    else
+      cur=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')
+      echo "  FAIL  MAIN_IP=$MAIN_IP is NOT on this machine (have: $cur)"
+      echo "        -> set MAIN_IP in config.env, then ./install.sh --apply"
+      rc=1
+    fi
+
+    if $SSH "$LAPTOP" true 2>/dev/null; then
+      echo "  ok    ssh $LAPTOP reachable"
+      lh=$($SSH "$LAPTOP" 'cat /etc/hostname' 2>/dev/null)
+      if [ "$lh" = "$LAPTOP_HOST" ]; then
+        echo "  ok    LAPTOP_HOST=$LAPTOP_HOST matches the laptop's hostname"
+      else
+        echo "  FAIL  LAPTOP_HOST=$LAPTOP_HOST but the laptop reports '$lh'"
+        rc=1
+      fi
+      rh=$($SSH "$LAPTOP" 'sed -n "s/^remoteHost=//p" ~/.config/Deskflow/Deskflow.conf' 2>/dev/null)
+      if [ "$rh" = "$MAIN_IP" ]; then
+        echo "  ok    laptop points at remoteHost=$rh"
+      else
+        echo "  FAIL  laptop points at remoteHost=$rh, MAIN_IP is $MAIN_IP"
+        echo "        -> ./install.sh --apply   (this is the one that breaks the cursor)"
+        rc=1
+      fi
+      li=$($SSH "$LAPTOP" "ip -4 addr show $LAPTOP_WIFI_IFACE 2>/dev/null | grep -oE 'inet [0-9.]+' | cut -d' ' -f2" 2>/dev/null)
+      if [ "$li" = "$LAPTOP_IP" ]; then
+        echo "  ok    LAPTOP_IP=$LAPTOP_IP matches the laptop's $LAPTOP_WIFI_IFACE"
+      else
+        echo "  WARN  LAPTOP_IP=$LAPTOP_IP but $LAPTOP_WIFI_IFACE has '$li'"
+        rc=1
+      fi
+    else
+      echo "  FAIL  ssh $LAPTOP unreachable"
+      if ping -c1 -W2 "$LAPTOP_IP" >/dev/null 2>&1; then
+        echo "        host answers ping, so this is ssh (host key? sshd?), not the network"
+      else
+        echo "        no ping either. Retry over the tailnet:"
+        echo "        screenextend doctor --tailscale"
+        echo "        If that works, LAPTOP_IP has drifted -- read the new one from"
+        echo "        there, update config.env, then ./install.sh --apply."
+      fi
+      rc=1
+    fi
+
+    if command -v deskflow-core >/dev/null 2>&1; then
+      echo "  ok    deskflow-core present ($(pacman -Q deskflow 2>/dev/null || echo version unknown))"
+    else
+      echo "  FAIL  deskflow-core not installed on this machine"
+      rc=1
+    fi
+
+    echo
+    if [ -x "$REPO/sync.sh" ]; then
+      echo "--- live files vs config.env (./sync.sh) ---"
+      "$REPO/sync.sh" 2>&1 | sed -n '/^  /p;/^in sync/p'
+    fi
+    echo
+    [ $rc -eq 0 ] && echo "doctor: config.env agrees with both machines." \
+                  || echo "doctor: problems above. Fix config.env, then ./install.sh --apply"
+    exit $rc
+    ;;
   unstick)
     # Release every modifier on BOTH machines. Use when a screen gets stuck
     # behaving as if Ctrl/Alt/Shift is held down -- a known failure mode of
@@ -118,5 +206,9 @@ case "${1:-}" in
       echo 'laptop ($LAPTOP_HOST):  modifiers released'"
     ;;
   log) tail -f "$LOG" ;;
-  *) echo "usage: screenextend {start|stop|status|unstick|log}" ; exit 1 ;;
+  config) sed -n '/^[A-Z_]*=/p' "$CONF" ;;
+  *) echo "usage: screenextend {start|stop|status|doctor|unstick|log|config} [--tailscale]"
+     echo "  doctor  check config.env against both machines (run this first when it breaks)"
+     echo "  config  print the resolved variables"
+     exit 1 ;;
 esac
