@@ -74,18 +74,29 @@ case "${1:-}" in
     $SSH "$LAPTOP" \
       'echo "client ('"$LAPTOP_HOST"'):   $(pgrep -x deskflow-core >/dev/null 2>&1 && echo RUNNING || echo stopped)"' \
       2>/dev/null || echo "client ($LAPTOP_HOST):   unreachable at $LAPTOP"
-    # Both processes can be RUNNING while the link is dead: if the server stalls
-    # past the heartbeat the client drops, reconnects, and the server may never
-    # accept the new connection -- TCP shows ESTABLISHED but no session exists.
-    # So ask the client what its last connection event actually was.
-    last=$($SSH "$LAPTOP" \
-      'grep -hoE "connected to server|connecting to|server is dead|failed to connect" \
-         ~/'"$CLIENT_LOG"' 2>/dev/null | tail -1' 2>/dev/null)
-    case "$last" in
-      "connected to server") echo "link:            CONNECTED" ;;
-      "")                    echo "link:            unknown (no client log yet)" ;;
-      *)                     echo "link:            NOT CONNECTED (client: $last) -- run: screenextend stop && screenextend start" ;;
-    esac
+    # Both processes can be RUNNING while the link is dead, so check the link
+    # itself rather than the processes.
+    #
+    # This used to grep the client log for "connected to server". Deskflow 1.27
+    # never prints that -- nor any of the other three strings this looked for --
+    # so "link:" could only ever say "unknown". Checked 2026-12-29: the client's
+    # entire vocabulary on a good connect is "connected to secure socket" and
+    # "remote layouts:".
+    #
+    # An ESTABLISHED session on DESKFLOW_PORT with the laptop as peer is the
+    # authoritative answer, needs no ssh, and cannot be faked by a stale log.
+    if ss -tn state established "( sport = :$DESKFLOW_PORT )" 2>/dev/null \
+         | grep -q "[[:space:]]$LAPTOP_IP:"; then
+      echo "link:            CONNECTED ($MAIN_IP:$DESKFLOW_PORT <-> $LAPTOP_IP)"
+    else
+      why=$($SSH "$LAPTOP" \
+        'grep -hoE "server is dead|failed to connect|connection refused|cannot connect" \
+           ~/'"$CLIENT_LOG"' 2>/dev/null | tail -1' 2>/dev/null)
+      [ -n "$why" ] && why=" (client: $why)"
+      echo "link:            NOT CONNECTED$why -- no session on port $DESKFLOW_PORT"
+      echo "                 try: screenextend stop && screenextend start"
+      echo "                 if that does not fix it: screenextend doctor"
+    fi
     echo "--- last link events ---"
     grep -E "accepted client connection|connected|disconnected|switch from" "$LOG" 2>/dev/null | tail -5
     ;;
