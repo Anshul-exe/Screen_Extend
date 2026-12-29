@@ -35,7 +35,7 @@ This is deliberately **not** an extended display, and the difference matters:
 | Display | eDP-1, 1920×1080              | eDP-1, 1920×1080           |
 | Desktop | i3 4.25.1 on **X11**, SDDM    | i3 4.25.1 on **X11**, SDDM |
 | User    | `mir`                         | `mirr`                     |
-| IP      | 192.168.0.109 (DHCP, drifts)  | 192.168.0.117 (DHCP)       |
+| IP      | 192.168.0.106 (DHCP, drifts)  | 192.168.0.108 (DHCP, drifts) |
 
 Both being **X11** is the single most important fact in this whole setup — it
 determined which tools were even possible.
@@ -769,40 +769,25 @@ Revert everything: `./REVERT.sh` (dry run), then `./REVERT.sh --apply`.
     and raise `clipboardSharingSize` well above your screen's uncompressed BMP
     size.
 
-Fixed. Here's your drift playbook.
+### The drift playbook — superseded 2026-12-29
 
-When the link dies, check this first
+This section used to carry a hand-edit playbook: three files held an address,
+two on the laptop and one on main, and each drift meant a `sed` one-liner and
+remembering which file broke which thing. That is gone. **Every address now
+lives in `config.env` only.**
 
-ip -4 addr show wlan0 | grep inet # main's current IP
-screenextend status
-
-If main's IP is no longer what the laptop expects, that's the whole problem
-
-Three files hold an IP — two on the laptop, one on main
-
-┌──────────────────────────────────┬─────────┬─────────────┬───────────────
-│ File │ Machine │ Holds │ Line │
-├──────────────────────────────────┼─────────┼─────────────┼─────────────────┤
-│ ~/.config/Deskflow/Deskflow.conf │ laptop │ main's IP │ remoteHost= │
-├──────────────────────────────────┼─────────┼─────────────┼─────────────────┤
-│ ~/.local/bin/mount-main │ laptop │ main's IP │ sshfs mir@… │
-├──────────────────────────────────┼─────────┼─────────────┼─────────────────┤
-│ ~/.local/bin/screenextend │ main │ laptop's IP │ LAPTOP="mirr@…" │
-└──────────────────────────────────┴─────────┴─────────────┴─────────────────┘
-
-Only the first one breaks the cursor. The other two break sshfs and the control script respectively.
-If main's IP changed (run from main, substituting the new IP):
-
-ssh mirr@192.168.0.111 "sed -i 's/192\.168\.0\.107/NEW_IP/' \
- ~/.config/Deskflow/Deskflow.conf ~/.local/bin/mount-main"
+```sh
+screenextend doctor          # is anything stale? exits 1 if so
+$EDITOR config.env           # fix MAIN_IP / LAPTOP_IP
+./install.sh --apply         # push it to both machines
 screenextend stop && screenextend start
+screenextend status          # want: link: CONNECTED
+```
 
-If the laptop's IP changed — edit LAPTOP= on line 4 of ~/.local/bin/screenextend, then restart. (REVERT.sh in this folder also has it on line 8, but that only matters the day you tear the setup down.)
-Confirm with screenextend status — you want client "ARCH" has connected.
+Both currently: main `192.168.0.106`, laptop `192.168.0.108` (as of 2026-12-29).
+Static DHCP leases on the router would end the drift for good; `doctor` is the
+stopgap that at least tells you immediately.
 
-Both currently: main 192.168.0.109, laptop 192.168.0.114 (as of 2026-10-21).
-
-Since it's three files rather than one, the sed one-liner above is the practical middle ground — it covers both laptop files in a single command. If you'd rather not think about it at all, ping me on /short and we'll make it self-discovering.
 
 ---
 
