@@ -4,8 +4,12 @@
 #   ./install.sh          show exactly what would happen (dry run)
 #   ./install.sh --apply  do it
 #
-# Run this FROM the main machine. It deploys main's files locally and the
-# laptop's over ssh, then generates TLS certs and exchanges fingerprints.
+# Run this FROM the main machine. It renders config.env through the templates,
+# deploys main's files locally and the laptop's over ssh, then generates TLS
+# certs and exchanges fingerprints.
+#
+# Every address, hostname, username and tuning value comes from config.env.
+# Edit that file, never the installed copies.
 #
 # Read README section 18 first. This script automates the mechanical parts; it
 # does NOT make the judgement calls (tool choice, hostnames, screen layout)
@@ -17,24 +21,38 @@ REPO=$(pwd)
 MANIFEST="$REPO/config/MANIFEST"
 APPLY=0; [ "${1:-}" = "--apply" ] && APPLY=1
 
-LAPTOP=$(sed -n 's/^LAPTOP="\(.*\)"$/\1/p' config/main/local-bin/screenextend | head -1)
-[ -n "$LAPTOP" ] || { echo "could not read LAPTOP= from config/main/local-bin/screenextend"; exit 1; }
-LAPTOP_USER=${LAPTOP%@*}
+[ -f config.env ] || { echo "install.sh: no config.env next to this script"; exit 1; }
+. ./config.env
+LAPTOP="$LAPTOP_USER@$LAPTOP_IP"
+
+# Screen names ARE hostnames: if these disagree the link silently never comes up.
+this_host=$(cat /etc/hostname 2>/dev/null)
+[ "$this_host" = "$MAIN_HOST" ] || {
+    echo
+    echo "    REFUSING: config.env says MAIN_HOST=$MAIN_HOST but this machine is '$this_host'."
+    echo "    Deskflow screen names must equal the hostname. Fix config.env first."
+    exit 1
+}
+
+# Render first: a bad {{VAR}} must stop the install before anything is copied.
+echo "=== 0. Render config.env through the templates ==="
+./render.sh --quiet || exit 1
+echo "    build/ is current"
 
 run()  { if [ $APPLY -eq 1 ]; then eval "$1"; else echo "    would run: $1"; fi; }
 rrun() { if [ $APPLY -eq 1 ]; then ssh -n -o BatchMode=yes "$LAPTOP" "$1"; \
          else echo "    would run (laptop): $1"; fi; }
 
 [ $APPLY -eq 0 ] && echo "*** DRY RUN - nothing will change. Use --apply to execute. ***"
-echo "main:   $(cat /etc/hostname 2>/dev/null)"
-echo "laptop: $LAPTOP"
+echo "main:   $MAIN_USER@$MAIN_IP ($MAIN_HOST)"
+echo "laptop: $LAPTOP ($LAPTOP_HOST)"
 
 # ---------------------------------------------------------------------------
 echo
 echo "=== 1. Packages (checked, never installed for you) ==="
 # README section 4: a careless -Sy on main risks a partial upgrade. You decide.
 missing_main=""
-for p in deskflow libei xdotool; do
+for p in $MAIN_PACKAGES; do
     pacman -Q "$p" >/dev/null 2>&1 || missing_main="$missing_main $p"
 done
 if [ -n "$missing_main" ]; then
@@ -44,8 +62,8 @@ else
     echo "    main:   all present ($(pacman -Q deskflow))"
 fi
 if missing_laptop=$(ssh -o BatchMode=yes -o ConnectTimeout=6 "$LAPTOP" \
-      'm=""; for p in deskflow libei libportal iw xorg-xset sshfs xorg-xinput python-xlib; do \
-         pacman -Q $p >/dev/null 2>&1 || m="$m $p"; done; echo "$m"' 2>/dev/null); then
+      "m=''; for p in $LAPTOP_PACKAGES; do \
+         pacman -Q \$p >/dev/null 2>&1 || m=\"\$m \$p\"; done; echo \"\$m\"" 2>/dev/null); then
     if [ -n "$missing_laptop" ]; then
         echo "    laptop is missing:$missing_laptop"
         echo "    ->  ssh $LAPTOP 'sudo pacman -S --needed$missing_laptop'"
@@ -58,7 +76,7 @@ fi
 
 # ---------------------------------------------------------------------------
 echo
-echo "=== 2. Config files, from config/MANIFEST ==="
+echo "=== 2. Config files, from config/MANIFEST (templates via build/) ==="
 while read -r machine repo_path install_path flags <&3; do
     case "$machine" in ''|\#*) continue ;; esac
 
@@ -69,6 +87,10 @@ while read -r machine repo_path install_path flags <&3; do
         continue ;;
     esac
 
+    # A template is installed from its rendered copy in build/, never the .tmpl.
+    src="$repo_path"
+    case ",$flags," in *,tmpl,*) src="build/${repo_path%.tmpl}" ;; esac
+
     if [ "$machine" = main ]; then
         target=$(eval echo "$install_path")
         case ",$flags," in
@@ -78,21 +100,21 @@ while read -r machine repo_path install_path flags <&3; do
             run "ln -sfn '$REPO/$repo_path' '$target'"
             ;;
           *)
-            echo "    COPY $repo_path -> $target"
+            echo "    COPY $src -> $target"
             run "mkdir -p '$(dirname "$target")'"
-            run "cp '$REPO/$repo_path' '$target'"
+            run "cp '$REPO/$src' '$target'"
             case ",$flags," in *,exec,*) run "chmod +x '$target'" ;; esac
             ;;
         esac
     else
-        echo "    COPY $repo_path -> laptop:$install_path"
+        echo "    COPY $src -> laptop:$install_path"
         case ",$flags," in
           *,sudo,*)
-            run "ssh -o BatchMode=yes '$LAPTOP' 'sudo tee $install_path >/dev/null' < '$REPO/$repo_path'"
+            run "ssh -o BatchMode=yes '$LAPTOP' 'sudo tee $install_path >/dev/null' < '$REPO/$src'"
             ;;
           *)
             rrun "mkdir -p \$(dirname $install_path)"
-            run "scp -q '$REPO/$repo_path' '$LAPTOP:$install_path'"
+            run "scp -q '$REPO/$src' '$LAPTOP:$install_path'"
             case ",$flags," in *,exec,*) rrun "chmod +x $install_path" ;; esac
             ;;
         esac
@@ -128,7 +150,7 @@ fi
 echo
 echo "=== 4. Laptop: kill wifi powersave, never blank the panel ==="
 # README section 3: this was the single biggest win -- p99 latency 46ms -> 4ms.
-rrun 'iw dev $(iw dev | awk "/Interface/{print \$2; exit}") set power_save off 2>/dev/null || sudo iw dev $(iw dev | awk "/Interface/{print \$2; exit}") set power_save off'
+rrun "iw dev $LAPTOP_WIFI_IFACE set power_save off 2>/dev/null || sudo iw dev $LAPTOP_WIFI_IFACE set power_save off"
 echo "    (the persistent NetworkManager drop-in was installed in step 2)"
 echo "    xset s off -dpms is in the laptop's xprofile, applied at next login"
 
@@ -139,15 +161,19 @@ run "pkill -x deskflow-core; true"
 rrun "pkill -x deskflow-core; true"
 echo "    then: screenextend start && screenextend status"
 echo "    you want 'link: CONNECTED'"
+echo "    if it does not come up: screenextend doctor"
 
 echo
 echo "--- not automated, on purpose ---"
-echo "  * hostnames. Screen names MUST equal each machine's hostname, and they"
-echo "    appear in config/*/Deskflow/*.conf. Change those if yours differ."
+echo "  * hostnames. Screen names MUST equal each machine's hostname. They now"
+echo "    come from MAIN_HOST/LAPTOP_HOST in config.env; step 0 refuses to run"
+echo "    if MAIN_HOST disagrees with this machine."
 echo "  * the laptop's SDDM password at each boot (autologin was left off)."
 echo "  * ssh keys both ways. The laptop->main direction is the escape hatch"
 echo "    for when input capture wedges main (README section 12)."
-echo "  * IP addresses. These are DHCP and have drifted three times; see the"
-echo "    drift playbook at the end of the README. Static leases end it."
+echo "  * IP addresses. These are DHCP and have drifted four times. They now"
+echo "    live only in config.env: change them there and re-run this script."
+echo "    'screenextend doctor' tells you when they are stale. Static leases"
+echo "    on the router would end it for good."
 echo
 [ $APPLY -eq 1 ] && echo "*** INSTALL APPLIED ***" || echo "*** DRY RUN COMPLETE ***"
